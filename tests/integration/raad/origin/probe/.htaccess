@@ -1,0 +1,5 @@
+# قاعدة إعادة التوجيه الداخلية التي يضعها ووردبريس في .htaccess — وهي ليست تفصيلًا:
+# Apache يسبق أسماء متغيّرات البيئة بـ REDIRECT_ عند كل إعادة توجيه داخلية، فما يراه PHP
+# على موقع ووردبريس هو REDIRECT_BARQ_EDGE لا BARQ_EDGE. الـ SDK يقشر البادئة.
+RewriteEngine On
+RewriteRule ^wp/ /barq-probe/env.php [L]

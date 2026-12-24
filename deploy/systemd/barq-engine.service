@@ -1,0 +1,39 @@
+# barq-engine (SPEC §13). يثبّته deploy/install.sh في /etc/systemd/system/.
+[Unit]
+Description=Barq cache engine
+Documentation=https://github.com/nasaqcloud/barq
+After=network.target redis-server.service
+Wants=redis-server.service
+
+[Service]
+Type=simple
+User=barq
+Group=barq
+ExecStart=/usr/local/bin/barq-engine -config /etc/barq/barq.yaml
+# SIGHUP يعيد قراءة barq.yaml (القواعد حيًا؛ المستمعات والمخزن بإعادة التشغيل)
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=1
+LimitNOFILE=65536
+# engine.sock بـ 0660 في /run/barq (setgid barq): عمال OpenResty في مجموعة barq يصلونه، ولا أحد غيرهم
+Environment=BARQ_SOCKET_MODE=0660
+UMask=0007
+StandardOutput=append:/var/log/barq/engine.log
+StandardError=append:/var/log/barq/engine.log
+
+# تقوية: المحرك لا يكتب إلا في مجلداته (/etc/barq لـ PUT /rules)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadWritePaths=/etc/barq /var/cache/barq /var/log/barq /run/barq
+
+[Install]
+WantedBy=multi-user.target

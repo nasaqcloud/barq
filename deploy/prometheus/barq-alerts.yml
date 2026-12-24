@@ -1,0 +1,63 @@
+# تنبيهات Barq (SPEC §13 «المراقبة»). تُحمَّل في Prometheus عبر rule_files، وتتحقق بـ:
+#   promtool check rules deploy/prometheus/barq-alerts.yml
+# المقاييس من GET /metrics على واجهة الإدارة (Bearer)؛ انظر prometheus.example.yml.
+groups:
+  - name: barq
+    rules:
+      - alert: BarqHitRatioLow
+        # ما خُدم من الكاش ÷ القابل للكاش، على آخر 10 دقائق (BYPASS خارج النسبة كما في /stats)
+        expr: |
+          sum by (instance) (rate(barq_requests_total{cache=~"hit|stale|stale_error"}[10m]))
+            / sum by (instance) (rate(barq_requests_total{cache=~"hit|stale|stale_error|miss"}[10m])) < 0.85
+          and sum by (instance) (rate(barq_requests_total{cache=~"hit|stale|stale_error|miss"}[10m])) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "نسبة إصابة الكاش أقل من 85% منذ 10 دقائق ({{ $value | humanizePercentage }})"
+
+      - alert: BarqUpstreamP99High
+        expr: |
+          histogram_quantile(0.99, sum by (instance, le) (rate(barq_upstream_duration_seconds_bucket[5m]))) > 2
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "p99 زمن المصدر (PHP) أعلى من 2s ({{ $value | humanizeDuration }})"
+
+      - alert: BarqRevalidateQueueHigh
+        expr: barq_revalidate_queue_len > 8000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "طابور التجديد الخلفي فوق 8,000 ({{ $value }})؛ حده 10,000 ويُسقط الأقدم بعده"
+
+      - alert: BarqStoreNearlyFull
+        expr: barq_store_bytes / barq_store_max_bytes > 0.9
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "التخزين فوق 90% من max_total_gb ({{ $value | humanizePercentage }})"
+
+      - alert: BarqStoreDown
+        # المحرك يعمل fail-open إلى BYPASS بلا Redis: الموقع يعمل لكن بلا كاش
+        expr: barq_redis_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Redis لا يرد: كل الطلبات تمر إلى PHP بلا كاش"
+
+      - alert: BarqPurgeSpike
+        # قفزة غير معتادة في الإبطال (حلقة purge من إضافة مثلًا): أكثر من 10 أضعاف معدل الساعة، وفوق 1/ثانية
+        expr: |
+          sum by (instance) (rate(barq_purge_total[5m])) > 10 * sum by (instance) (rate(barq_purge_total[1h]))
+          and sum by (instance) (rate(barq_purge_total[5m])) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "معدل الإبطال قفز ({{ $value | humanize }} وسم/ث)؛ تحقق من إضافة ترسل purge في حلقة"
+
+      - alert: BarqDown
+        expr: up{job="barq"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "واجهة إدارة المحرك لا ترد؛ الـ edge يمرر كل شيء إلى PHP (fail-open)"

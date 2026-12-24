@@ -1,0 +1,11 @@
+/engine/bin/
+*.test
+*.out
+coverage.*
+/deploy/.env
+/tests/load/results/
+.DS_Store
+Thumbs.db
+/php-sdk/vendor/
+.phpunit.result.cache
+.phpunit.cache/

@@ -1,0 +1,91 @@
+# barq.yaml — إعدادات المحرك وقواعد الكاش (SPEC §8).
+# القواعد تُطابَق بالترتيب وأول مطابقة تفوز؛ هيدر X-Barq-TTL من المصدر يتجاوزها دائمًا.
+
+engine:
+  socket: /run/barq/engine.sock
+  admin_listen: 127.0.0.1:7070
+  admin_token: "CHANGE_ME"   # install.sh يولّد قيمة عشوائية
+  workers: 4
+  revalidate_queue_max: 10000
+  upstream_timeout_ms: 5000
+  lock_wait_ms: 5000
+  edge_socket: unix:/run/barq/edge.sock   # قناة التجديد الخلفي؛ فارغ = المنتهية تُعامل كـ MISS
+
+  # ── مسار serve: المحرك يواجه الزائر بنفسه خلف nginx (ADR-010، مسار cPanel/رعد) ──
+  # اتركه فارغًا على تثبيت OpenResty: لا يُفتح أي مستمع إضافي ولا يتغيّر شيء.
+  serve_listen: ""                       # الموصى به: unix:/run/barq-front/serve.sock. منفذ TCP يفتحه أي مستخدم على السيرفر (ADR-011)
+  # serve_socket_mode: "0660"            # المجلد 2750 barq:nginx يعطي الملف لمجموعة nginx
+  serve_origin: http://127.0.0.1:8080    # المصدر (Apache على cPanel)
+  # serve_hosts: [example.com]           # حزام ثانٍ: غيرها يُمرَّر بلا كاش. فارغة = nginx وحده يوجّه
+  serve_disabled_file: /etc/barq/disabled  # مفتاح الطوارئ: وجوده ⇒ تمرير كامل بلا إعادة تشغيل
+  # السرّ المشترك مع Apache: به وحده يترجم Apache هيدرَي المحرك إلى متغيّرَي البيئة
+  # BARQ_EDGE و BARQ_INTERNAL (docs/serve.md §«إشارتا الـ edge»). بدونه لا يكتشف
+  # Nasaq Cache برق على cPanel، فلا إبطال بالوسوم. فارغ = معطّل تمامًا (الافتراضي).
+  # يولّده رعد: head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'
+  serve_origin_secret: ""                # 32..128 محرفًا من [A-Za-z0-9_-]
+  # serve_origin_secret_scope: site      # قيمة مشتقة لكل موقع؛ يلزم أن يحملها إعداد Apache (docs/serve.md). الافتراضي shared
+
+store:
+  backend: redisfs               # أو memory (تطوير فقط — يُفقد عند إعادة التشغيل)
+  redis: redis://redis:6379/0    # Redis لبرق وحده بسياسة noeviction: الطرد يُعيد صفحات مُسحت (ADR-011)
+  body_dir: /var/cache/barq
+  max_body_mb: 5
+  max_total_gb: 20               # أو 70% من القرص أيهما أقل
+  precompress: [gzip, br]        # الترميزات تُخزن مع الصفحة وتُختار حسب Accept-Encoding
+  sweep_interval_s: 600          # حذف المنتهية + LRU عند تجاوز الحجم
+  orphan_sweep_interval_s: 3600  # ملفات بلا metadata (انقطاع أثناء الكتابة)
+
+key:
+  ignore_query: [utm_source, utm_medium, utm_campaign, utm_term, utm_content, fbclid, gclid, ref]
+  vary_by: []                    # ممكن: device, lang. لا حاجة لـ accept_encoding مع الضغط المسبق (ADR-003)
+  bypass_cookies: [wordpress_logged_in_, wordpress_sec_, wp-postpass_, comment_author_, woocommerce_, wp_woocommerce_session_]
+  # ignore_vary: [X-Example]     # هيدر في Vary لا تتغيّر به الصفحة فعلًا؛ بدونه لا تُخزَّن (ADR-011)
+  max_new_per_minute: 100000     # مفاتيح جديدة لكل موقع في الدقيقة؛ فوقها BYPASS مؤقت للجديد فقط (SPEC §12). 0 = بلا حد
+
+defaults:
+  ttl: 3600
+  stale: 86400
+  stale_if_error: 172800
+
+rules:
+  # طلب مُصرَّح به لا يُخدم من كاش مشترك أبدًا (الهيدر يُمرَّر إلى القرار ولا يُخزَّن)
+  - match: { header: { Authorization: "." } }
+    action: bypass
+  - match: { path: "^/wp-admin" }
+    action: bypass
+  - match: { path: "^/(wp-login\\.php|xmlrpc\\.php)" }
+    action: bypass
+  - match: { path: "^/wp-json/" }
+    action: bypass
+  # البحث والمعاينة بلا كاش (SPEC §7.4) — s= أو preview= في أي موضع من الاستعلام
+  - match: { path: "^/search/|[?&](s|preview)=" }
+    action: bypass
+  - match: { path: "^/(cart|checkout|my-account)(/|$)" }
+    action: bypass
+  - match: { method: [POST, PUT, DELETE, PATCH] }
+    action: bypass
+  - match: { path: "\\.(css|js|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf)(\\?|$)" }
+    action: static           # يُترك لـ Nginx
+  - match: { path: "^/(\\?|$)" }
+    ttl: 60
+    stale: 3600
+    warm_after_purge: true
+  - match: { path: "^/(category|tag|author)/" }
+    ttl: 120
+    stale: 3600
+  - match: { path: "^/feed|sitemap.*\\.xml" }
+    ttl: 300
+  # allow_query: [..] في أي قاعدة = قائمة بيضاء لمعاملات الاستعلام في مفتاح الكاش (SPEC §12): غيرها لا يصنع نسخة جديدة
+  # (المصدر يستلم الاستعلام كاملًا). [] = بلا معاملات. مثال لأرشيف لا يتغير إلا بالصفحة: allow_query: [paged]
+  - match: { path: ".*" }
+    ttl: 21600
+    stale: 86400
+
+fragments:
+  timeout_ms: 300
+  max_per_page: 20
+
+logging:
+  level: info
+  access_log: /var/log/barq/access.log
+  json: true

@@ -1,0 +1,79 @@
+# إثبات الخيار د (المرحلة 10): Nginx من nginx.org بلا أي وحدة Lua/njs، أمام Apache بشكل cPanel،
+# ودومين واحد فقط يمر عبر Barq. يعيد استخدام Dockerfile وfixtures اختبارات رعد كما هي.
+name: raad-barq-proof
+
+services:
+  apache:
+    # httpd:2.4 نفسه + PHP: السؤال المحوري (ADR-010) هو ما الذي يراه PHP في $$_SERVER،
+    # فلا يُجاب عليه بلا PHP حقيقي. origin/Dockerfile يشرح لماذا php-cgi يكفي.
+    image: barq-proof-apache:latest
+    build:
+      context: ./origin
+      dockerfile: Dockerfile
+    container_name: raad-barq-apache
+    hostname: apache
+    volumes:
+      # httpd.conf يولّده run.sh من fixture رعد + أسطر Include بشكل cPanel (مستودع رعد :ro)
+      - ${PROOF_WORK}/httpd.conf:/usr/local/apache2/conf/httpd.conf:ro
+      # ما يكتبه رعد لكل دومين: /etc/apache2/conf.d/userdata/{std,ssl}/2_4/<user>/<domain>/
+      - ${PROOF_WORK}/userdata:/etc/apache2/conf.d/userdata:ro
+      - ./origin/probe:/barq-probe-src:ro
+      - ../../../php-sdk/src:/barq-sdk:ro
+      - ${RAAD_TEST_FIXTURES}/home:/home:ro
+      - ${RAAD_TEST_FIXTURES}/nomap:/var/www/nomap:ro
+      - ${PROOF_WORK}/certs:/var/cpanel/ssl/apache_tls:ro
+    networks:
+      shared:    { ipv4_address: 10.77.0.10 }
+      dedicated: { ipv4_address: 10.77.1.10 }
+
+  # المحرك الحقيقي وحده بحالة serve (ADR-010): عملية واحدة تستمع على 7080 وتخدم
+  # الزائر بنفسها — لا نموذج، ولا قفزة socket، ولا Lua.
+  barq:
+    image: barq-proof-front:latest
+    build:
+      context: ./front
+      dockerfile: Dockerfile
+    container_name: raad-barq-engine
+    hostname: barq
+    environment:
+      BARQ_SERVE_LISTEN: 0.0.0.0:7080
+      BARQ_SERVE_ORIGIN: http://10.77.0.10:8080
+      # السرّ المشترك مع Apache (engine.serve_origin_secret): به وحده يترجم Apache
+      # الهيدرات إلى BARQ_EDGE/BARQ_INTERNAL. يُصدّره run.sh.
+      BARQ_SERVE_ORIGIN_SECRET: ${BARQ_TEST_SECRET}
+    networks:
+      shared: { ipv4_address: 10.77.0.40 }
+
+  nginx:
+    image: raad-test-nginx:latest
+    container_name: raad-barq-nginx
+    hostname: nginx
+    depends_on: [apache, barq]
+    volumes:
+      - ${RAAD_REPO}:/opt/raad-src:ro
+      - ${RAAD_TEST_FIXTURES}:/raad-fixtures:ro
+      # موديول برق في رعد هو من يكتب ملف Apache لكل دومين مفعَّل — فالمجلد هنا
+      # قابل للكتابة (وهو نفسه المضموم :ro في حاوية Apache). مجلد مؤقت من
+      # mktemp -d لا مسار مستودع: لا mount لأي مسار حقيقي.
+      - ${PROOF_WORK}/userdata:/etc/apache2/conf.d/userdata
+      - ${RAAD_TEST_FIXTURES}/home:/home:ro
+      - ${PROOF_WORK}/certs:/var/cpanel/ssl/apache_tls:ro
+    networks:
+      shared:    { ipv4_address: 10.77.0.20 }
+      dedicated: { ipv4_address: 10.77.1.20 }
+
+  client:
+    image: raad-test-nginx:latest
+    container_name: raad-barq-client
+    hostname: client
+    depends_on: [nginx]
+    networks:
+      shared: { ipv4_address: 10.77.0.30 }
+
+networks:
+  shared:
+    driver: bridge
+    ipam: { config: [{ subnet: 10.77.0.0/24 }] }
+  dedicated:
+    driver: bridge
+    ipam: { config: [{ subnet: 10.77.1.0/24 }] }

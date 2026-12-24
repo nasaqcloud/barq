@@ -1,0 +1,3 @@
+# /etc/tmpfiles.d/barq.conf — /run يُفرَّغ عند الإقلاع. setgid: كل socket فيه بمجموعة barq
+# (engine.sock من المحرك، edge.sock من OpenResty)، ولا يدخله إلا barq ومن في مجموعته.
+d /run/barq 2770 barq barq -

@@ -1,0 +1,13 @@
+# مثال: Prometheus على نفس السيرفر يقرأ /metrics من واجهة الإدارة (127.0.0.1 فقط، SPEC §12).
+# التوكن في ملف يقرؤه Prometheus وحده (0400)، لا في هذا الملف.
+global:
+  scrape_interval: 15s
+rule_files:
+  - barq-alerts.yml
+scrape_configs:
+  - job_name: barq
+    static_configs:
+      - targets: ["127.0.0.1:7070"]
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/barq-token

@@ -1,0 +1,45 @@
+# barq-edge — موقع @DOMAIN@. مولَّد بـ deploy/install.sh؛ يُعاد توليده عند كل تشغيل للسكربت (عدّل القالب لا الناتج).
+# كل طلب ديناميكي يسأل المحرك أولًا (lua/barq.lua)، والملفات الثابتة لا تمر عليه.
+
+upstream php_fpm {
+    server @PHP_FPM@;
+}
+@REDIRECTS@
+server {
+@LISTEN@
+    # المحرك يبني المفتاح من server_name لا من Host الخام (SPEC §12): الاسم الأول هو مفتاح الموقع
+    server_name @DOMAIN@;
+    root @ROOT@;
+    set $barq_internal 0;
+@TLS@
+    include /etc/barq/edge/site.inc;
+
+    # فحص اتصال edge ← engine عبر الـ socket — من السيرفر نفسه فقط
+    location = /_edge/engine-health {
+        allow 127.0.0.1;
+        deny  all;
+        proxy_pass http://unix:/run/barq/engine.sock:/health;
+    }
+}
+
+# قناة التجديد الخلفي والأجزاء (SPEC §5.4، ADR-004، ADR-006): المحرك وحده يصلها عبر /run/barq/edge.sock.
+server {
+    listen unix:/run/barq/edge.sock;
+    server_name @DOMAIN@;
+    root @ROOT@;
+    set $barq_internal 1;
+    access_log off;
+
+    location ^~ /_barq/frag/ {
+        fastcgi_pass  php_fpm;
+        include       fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root/index.php;
+        fastcgi_param SCRIPT_NAME     /index.php;
+        fastcgi_param HTTP_ACCEPT_ENCODING "";
+        fastcgi_param BARQ_INTERNAL   1;
+        fastcgi_param BARQ_EDGE       1;
+        fastcgi_read_timeout 5s;  # engine.upstream_timeout_ms
+    }
+
+    include /etc/barq/edge/site.inc;
+}

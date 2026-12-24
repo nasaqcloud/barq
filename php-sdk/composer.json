@@ -1,0 +1,22 @@
+{
+    "name": "barq/php-sdk",
+    "description": "Barq cache SDK for PHP scripts outside WordPress: cache tags, TTL and purge.",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.1"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.5"
+    },
+    "autoload": {
+        "psr-4": { "Barq\\": "src/" }
+    },
+    "config": {
+        "platform": { "php": "8.1.0" },
+        "sort-packages": true
+    },
+    "scripts": {
+        "test": "phpunit"
+    }
+}

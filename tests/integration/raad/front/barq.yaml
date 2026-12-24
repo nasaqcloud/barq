@@ -1,0 +1,50 @@
+# إعداد إثبات فقط: مخزن في الذاكرة (بلا Redis) وبلا واجهة إدارة.
+# serve_listen يجعل المحرك يواجه الزائر بنفسه (ADR-010)؛ serve_origin يأتي من
+# BARQ_SERVE_ORIGIN في docker-compose.yml.
+engine:
+  socket: /run/barq/engine.sock
+  admin_listen: 127.0.0.1:7070
+  admin_token: "CHANGE_ME"
+  workers: 2
+  revalidate_queue_max: 100
+  upstream_timeout_ms: 5000
+  lock_wait_ms: 5000
+  edge_socket: ""                  # لا OpenResty هنا: التجديد والأجزاء تمر بمسار serve نفسه
+  serve_listen: 0.0.0.0:7080
+  serve_origin: http://127.0.0.1:8080
+  serve_disabled_file: /etc/barq/disabled
+
+store:
+  backend: memory
+  body_dir: /var/cache/barq
+  max_body_mb: 5
+  max_total_gb: 1
+  precompress: [gzip]
+  sweep_interval_s: 600
+  orphan_sweep_interval_s: 3600
+
+key:
+  ignore_query: [utm_source, fbclid, gclid]
+  vary_by: []
+  bypass_cookies: [wordpress_logged_in_, wordpress_sec_, wp-postpass_, comment_author_, woocommerce_, wp_woocommerce_session_]
+  max_new_per_minute: 100000
+
+defaults:
+  ttl: 3600
+  stale: 86400
+  stale_if_error: 172800
+
+rules:
+  - match: { path: "^/wp-admin" }
+    action: bypass
+  - match: { path: "^/(wp-login\\.php|xmlrpc\\.php)" }
+    action: bypass
+  - match: { method: [POST, PUT, DELETE, PATCH] }
+    action: bypass
+  - match: { header: { Authorization: "." } }
+    action: bypass
+  - match: { path: "\\.(css|js|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf)(\\?|$)" }
+    action: static
+  - match: { path: "^/(\\?|$)" }
+    ttl: 60
+    stale: 3600

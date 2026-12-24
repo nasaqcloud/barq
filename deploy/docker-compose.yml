@@ -1,0 +1,114 @@
+# بيئة تطوير Barq — المنفذ الوحيد المنشور على المضيف: 8180
+# (8080 مشغول بموقع WordPress آخر؛ 3306/6379 مشغولان بـ MySQL/Redis المحليين)
+name: barq
+
+services:
+  openresty:
+    image: openresty/openresty:alpine
+    # umask 0000: socket التجديد /run/barq/edge.sock يجب أن يكتب إليه المحرك (مستخدم آخر).
+    # الوصول محصور أصلًا بمن يركّب barq-run (المحرك وopenresty فقط). في الإنتاج: UMask= في systemd.
+    # rm: nginx لا يحذف socket قديمًا تركه تشغيل سابق (إعادة إنشاء الحاوية أو انهيار) ويفشل bind بـ «Address in use».
+    # في الإنتاج: ExecStartPre=/bin/rm -f /run/barq/edge.sock في وحدة systemd.
+    command: ["sh", "-c", "rm -f /run/barq/edge.sock && umask 0000 && exec /usr/local/openresty/bin/openresty -g 'daemon off;'"]
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    ports:
+      - "${BARQ_HTTP_PORT:-8180}:80"
+    volumes:
+      - ../edge/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ../edge:/etc/barq/edge:ro
+      - wp:/var/www/html:ro
+      - ../tests/fixtures:/var/www/html/barq-fixtures:ro
+      - barq-run:/run/barq
+    depends_on:
+      - wordpress
+      - engine
+    restart: unless-stopped
+
+  engine:
+    build: ../engine
+    environment:
+      BARQ_SOCKET: /run/barq/engine.sock
+      # dev فقط: عامل OpenResty يعمل بمستخدم مختلف. في الإنتاج 0660 مع مجموعة مشتركة.
+      BARQ_SOCKET_MODE: "0666"
+      # واجهة الإدارة على شبكة compose الداخلية فقط (غير منشورة على المضيف) — للـ purge من WordPress
+      BARQ_ADMIN_LISTEN: 0.0.0.0:7070
+      BARQ_ADMIN_TOKEN: ${BARQ_ADMIN_TOKEN:-dev-only-token-0123456789abcdef0123}
+    # barq.yaml يُنسخ عند كل تشغيل إلى /etc/barq القابل للكتابة: PUT /rules يكتب الملف ذريًا (rename)، وهذا لا يعمل
+    # على ملف مركّب وحده. deploy/barq.yaml يبقى مصدر الحقيقة في التطوير، وتعديلات PUT تبقى حتى إعادة إنشاء الحاوية.
+    entrypoint: ["/bin/sh", "-c", "cp /opt/barq/barq.yaml /etc/barq/barq.yaml && exec /usr/local/bin/barq-engine"]
+    volumes:
+      - barq-run:/run/barq
+      - barq-cache:/var/cache/barq
+      - ./barq.yaml:/opt/barq/barq.yaml:ro
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis:/data
+    restart: unless-stopped
+
+  wordpress:
+    image: wordpress:php8.2-fpm
+    environment:
+      WORDPRESS_DB_HOST: mariadb
+      WORDPRESS_DB_NAME: ${BARQ_DB_NAME:-barq}
+      WORDPRESS_DB_USER: ${BARQ_DB_USER:-barq}
+      WORDPRESS_DB_PASSWORD: ${BARQ_DB_PASSWORD:-barq_dev}
+      WORDPRESS_CONFIG_EXTRA: &barq-wp-config |
+        // بيئة تطوير: تفعّل Application Passwords بلا HTTPS (اختبار النشر عبر REST في اختبارات الإضافة)
+        define( 'WP_ENVIRONMENT_TYPE', 'local' );
+    volumes: &wp-volumes
+      - wp:/var/www/html
+      - ../tests/fixtures:/var/www/html/barq-fixtures:ro
+      # أجزاء اختبار tests/integration/esi.sh (بيئة التطوير فقط) تبنيها بالـ SDK
+      - ../php-sdk/src:/opt/barq-php-sdk:ro
+      - ../tests/fixtures/mu-plugins/barq-test-fragments.php:/var/www/html/wp-content/mu-plugins/barq-test-fragments.php:ro
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # wp-cli للاختبارات والإعداد فقط: docker compose --profile tools run --rm wpcli wp <أمر>
+  wpcli:
+    image: wordpress:cli-php8.2
+    profiles: [tools]
+    user: "33:33"   # نفس www-data في صورة wordpress:php8.2-fpm (صورة cli تستخدم 82)
+    environment:
+      WORDPRESS_DB_HOST: mariadb
+      WORDPRESS_DB_NAME: ${BARQ_DB_NAME:-barq}
+      WORDPRESS_DB_USER: ${BARQ_DB_USER:-barq}
+      WORDPRESS_DB_PASSWORD: ${BARQ_DB_PASSWORD:-barq_dev}
+      WORDPRESS_CONFIG_EXTRA: *barq-wp-config
+      HOME: /tmp
+    volumes: *wp-volumes
+    depends_on:
+      mariadb:
+        condition: service_healthy
+
+  mariadb:
+    image: mariadb:11
+    environment:
+      MARIADB_DATABASE: ${BARQ_DB_NAME:-barq}
+      MARIADB_USER: ${BARQ_DB_USER:-barq}
+      MARIADB_PASSWORD: ${BARQ_DB_PASSWORD:-barq_dev}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  wp:
+  db:
+  redis:
+  barq-run:
+  barq-cache:

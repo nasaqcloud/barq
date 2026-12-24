@@ -1,0 +1,119 @@
+# CI لبرق (SPEC §11، المرحلة 9، ADR-009). إجراءات GitHub الرسمية فقط (actions/*) وصور Docker: حسابات تمنع إجراءات
+# الجهات الخارجية تفشل عند البدء (startup_failure) قبل أي job.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    name: المحرك (vet، race، Redis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["16379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l engine tests/load | tee /dev/stderr)"
+      - name: vet
+        run: (cd engine && go vet ./...) && (cd tests/load && go vet ./...)
+      - name: test (memory + redisfs، -race)
+        env:
+          BARQ_TEST_REDIS: redis://127.0.0.1:16379/0
+        run: |
+          (cd engine && go test -race -cover ./...)
+          (cd tests/load && go test -race ./...)
+      # مسار serve (ADR-010، docs/serve.md): خطوة مستقلة كي يظهر فشلها باسمها. الخطوة السابقة تشمله
+      # أصلًا؛ هذه تشدّ عليه (-count=1 يتجاوز الكاش) لأنه المسار الذي يواجه الزائر على cPanel.
+      - name: serve (المحرك يواجه الزائر — ADR-010)
+        run: cd engine && go test -race -count=1 ./internal/serve/...
+
+  php-sdk:
+    name: الـ SDK (PHPUnit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHPUnit (صورة composer الرسمية؛ platform php 8.1 في composer.json يقيّد الاعتماديات بالحد الأدنى)
+        run: |
+          # المستودع كله: اختبار العقد يقرأ tests/contract/esi خارج php-sdk
+          docker run --rm -v "$PWD":/app -w /app/php-sdk composer:2 sh -c \
+            'composer install -q --no-progress && vendor/bin/phpunit'
+
+  static:
+    name: فحوص ثابتة (shellcheck، promtool، JSON)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          docker run --rm -v "$PWD":/mnt -w /mnt koalaman/shellcheck:stable -S warning \
+            deploy/install.sh tests/integration/*.sh tests/load/*.sh tests/install/run.sh
+      - name: promtool check rules
+        run: |
+          docker run --rm -v "$PWD/deploy/prometheus":/p --entrypoint promtool prom/prometheus:latest \
+            check rules /p/barq-alerts.yml
+      - name: JSON (لوحة Grafana وعقود tests/contract)
+        run: |
+          python3 -c 'import json,glob; [json.load(open(f)) for f in ["deploy/grafana/barq.json", *glob.glob("tests/contract/**/*.json", recursive=True)]]'
+
+  integration:
+    name: التكامل (compose) والحمل المصغّر
+    needs: [engine]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tests/load/go.mod
+          cache: false
+      - name: تشغيل البيئة
+        run: |
+          docker compose -f deploy/docker-compose.yml up -d --build
+          for _ in $(seq 1 60); do curl -sf -o /dev/null http://localhost:8180/barq-fixtures/page.php && break; sleep 2; done
+          curl -sf -o /dev/null http://localhost:8180/barq-fixtures/page.php
+      - run: bash tests/integration/edge.sh
+      - run: bash tests/integration/purge.sh
+      - run: bash tests/integration/persist.sh
+      - run: bash tests/integration/stale.sh
+      - run: bash tests/integration/esi.sh
+      - run: bash tests/integration/admin.sh
+      - run: bash tests/load/herd.sh
+      - run: bash tests/load/scenarios.sh
+      - name: سجلات عند الفشل
+        if: failure()
+        run: docker compose -f deploy/docker-compose.yml logs --tail 200 engine openresty
+
+  install:
+    name: سكربت التثبيت (Ubuntu بـ systemd)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - run: bash tests/install/run.sh
+
+# خارج CI: make load-full يحتاج سيرفرًا وجهاز حمل منفصلين، وtests/integration/raad/run.sh (58 فحصًا على Nginx وApache حقيقيين لمسار
+# serve، ADR-010) يحتاج مستودع رعد وصورة raad-test-nginx المبنية من اختباراته. تغطية serve في CI تأتي من
+# وظيفة engine أعلاه (engine/internal/serve، 40 حالة على مصدر httptest حقيقي).

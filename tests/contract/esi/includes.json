@@ -1,0 +1,5 @@
+[
+  {"src": "/_barq/frag/views_counter?post_id=123", "ttl": 60, "content": "views:123"},
+  {"src": "/_barq/frag/most_read", "ttl": 300, "content": "<ol><li>a</li></ol>"},
+  {"src": "/_barq/frag/views_counter?post_id=7&z=a%20b%22%3C", "ttl": 5, "content": "views:7"}
+]

@@ -1,0 +1,22 @@
+# /etc/logrotate.d/barq — يوميًا، 14 يومًا (SPEC §13). copytruncate: المحرك يكتب بلا إعادة فتح للملف.
+/var/log/barq/*.log {
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su barq barq
+}
+
+# سجلات OpenResty كما يكتبها nginx.conf الذي يولّده install.sh
+/var/log/openresty/*.log {
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}
