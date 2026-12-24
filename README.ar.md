@@ -23,17 +23,27 @@
 
 ## التثبيت على cPanel
 
-تحتاج سيرفر cPanel/WHM بمعالج x86_64 وعليه [رعد](https://github.com/nasaqcloud/raad) 3.2.0 أو أحدث. رعد مجاني، ويضع Nginx أمام Apache.
+[![انسخ هذا الأمر: يثبّت رعد وبرق معًا](docs/assets/install-ar.svg)](https://nasaqcloud.com/barq/#install)
 
 </div>
 
 ```bash
-raad barq install
+curl -sSL https://nasaqcloud.com/downloads/raad/raad.sh | bash && raad barq install
 ```
 
 <div dir="rtl">
 
-بعدها افتح **WHM ← Plugins ← Raad ← الكاش** وفعّل برق لموقع واحد. بقية المواقع تعمل كما كانت. ثم تحقق:
+شغّله بصلاحيات root على سيرفر cPanel/WHM بمعالج x86_64، فيثبّت رعد وبرق معًا. [رعد](https://github.com/nasaqcloud/raad) إضافتنا المجانية لـ WHM: تضع Nginx أمام Apache وتدير برق. لا يتغير عمل مواقعك حتى تكمل الخطوات التالية.
+
+**عندك رعد 3.2.0 أو أحدث؟** شغّل `raad barq install`، أو افتح **WHM ← Plugins ← Raad ← الكاش** واضغط **تثبيت برق**.
+
+بعدها من لوحة رعد:
+
+1. في **الويب سيرفر** اختر **Nginx + Apache**. ثم شغّل «برق» في إعدادات الويب سيرفر واحفظ.
+2. في **الكاش** اضغط **تثبيت / تحديث المحرك**.
+3. في بطاقة برق في التبويب نفسه، فعّل موقعًا واحدًا. بقية المواقع تعمل كما كانت.
+
+التفاصيل في [صفحة برق](https://nasaqcloud.com/barq/). ثم تحقق:
 
 </div>
 

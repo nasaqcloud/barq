@@ -25,13 +25,23 @@ Barq does not cache requests with a login, cart or comment cookie, responses tha
 
 ## Install on cPanel
 
-You need a cPanel/WHM server on x86_64 with [Raad](https://github.com/nasaqcloud/raad) 3.2.0 or newer. Raad is free, and puts Nginx in front of Apache.
+[![Install Raad and Barq with one command](https://img.shields.io/badge/%F0%9F%91%87_Copy_this_command-installs_Raad_and_Barq-dc2626?style=for-the-badge&labelColor=dc2626)](https://nasaqcloud.com/barq/?lang=en#install)
 
 ```bash
-raad barq install
+curl -sSL https://nasaqcloud.com/downloads/raad/raad.sh | bash && raad barq install
 ```
 
-Then open **WHM → Plugins → Raad → Cache** and turn Barq on for one site. Other sites keep working as before. Check the result:
+Run it as root on a cPanel/WHM server on x86_64. [Raad](https://github.com/nasaqcloud/raad) is our free WHM plugin that puts Nginx in front of Apache and manages Barq. Your sites are served as before until you finish these steps.
+
+**Already have Raad 3.2.0 or newer?** Run `raad barq install`, or open **WHM → Plugins → Raad → Cache** and press **Install Barq**.
+
+Then, in the Raad panel:
+
+1. In **Web Server**, choose **Nginx + Apache**. Then turn on Barq in the web server settings and save.
+2. In **Cache**, press **Install / update the engine**.
+3. In the Barq card on the same tab, turn on one site. Other sites keep working as before.
+
+More on the [Barq product page](https://nasaqcloud.com/barq/?lang=en). Check the result:
 
 ```bash
 raad barq status
