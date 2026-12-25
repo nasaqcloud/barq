@@ -2,6 +2,12 @@
 
 Barq is in beta. The configuration file and the admin API may still change between 0.x releases, and changes are listed here.
 
+## 0.12.2-beta (2026-12-25)
+
+Fixes the cPanel package. The engine code did not change.
+
+- The engine log on cPanel servers is now rotated. `/var/log/barq/engine.log` was owned by root, so log rotation failed every night and the file kept growing. Updating also corrects existing installs. Standalone servers were not affected.
+
 ## 0.12.1-beta (2026-12-24)
 
 First release with public source code.
